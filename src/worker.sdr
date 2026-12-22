@@ -3,7 +3,7 @@
 /// Designed for `--target wasm-gc` (and `--target js`) paired with `js/worker.mjs`.
 
 use std.list.{listRev}
-use std.buf.{StringBuf, bufNew, bufPushStr, bufPushByte, bufToString}
+use std.bytes.{Bytes, bytesNew, bytesPushStr, bytesPushByte, bytesToString}
 use std.str.{intToStr}
 
 /// HTTP request method.
@@ -96,101 +96,101 @@ def hexLower(n: Int): Int =
     if (n < 10) 48 + n else 87 + n
 
 /// Append a JSON-escaped string (including surrounding quotes) to `b`.
-pub def pushJsonStr(b: StringBuf, s: String): Void = {
-    bufPushByte(b, 34);
+pub def pushJsonStr(b: Bytes, s: String): Void = {
+    bytesPushByte(b, 34);
     let n = strLen(s);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let c = strByteAt(s, cellGet(i));
-        if (c == 34) bufPushStr(b, "\\\"")
-        else if (c == 92) bufPushStr(b, "\\\\")
-        else if (c == 10) bufPushStr(b, "\\n")
-        else if (c == 13) bufPushStr(b, "\\r")
-        else if (c == 9) bufPushStr(b, "\\t")
+    let i = cell 0;
+    while (@i < n) {
+        let c = strByteAt(s, @i);
+        if (c == 34) bytesPushStr(b, "\\\"")
+        else if (c == 92) bytesPushStr(b, "\\\\")
+        else if (c == 10) bytesPushStr(b, "\\n")
+        else if (c == 13) bytesPushStr(b, "\\r")
+        else if (c == 9) bytesPushStr(b, "\\t")
         else if (c < 32) {
-            bufPushStr(b, "\\u00");
-            bufPushByte(b, hexLower((c >>> 4) & 15));
-            bufPushByte(b, hexLower(c & 15))
+            bytesPushStr(b, "\\u00");
+            bytesPushByte(b, hexLower((c >>> 4) & 15));
+            bytesPushByte(b, hexLower(c & 15))
         } else {
-            bufPushByte(b, c)
+            bytesPushByte(b, c)
         };
-        cellSet(i, cellGet(i) + 1)
+        i <- @i + 1
     };
-    bufPushByte(b, 34)
+    bytesPushByte(b, 34)
 }
 
 /// Encode `s` as a JSON string literal.
 pub def jsonStr(s: String): String = {
-    let b = bufNew();
+    let b = bytesNew();
     pushJsonStr(b, s);
-    bufToString(b)
+    bytesToString(b)
 }
 
 def skipWs(s: String, pos: Int, n: Int): Int = {
-    let i = cellNew(pos);
-    while (cellGet(i) < n && {
-        let c = strByteAt(s, cellGet(i));
+    let i = cell pos;
+    while (@i < n && {
+        let c = strByteAt(s, @i);
         c == 32 || c == 9 || c == 10 || c == 13
     }) {
-        cellSet(i, cellGet(i) + 1)
+        i <- @i + 1
     };
-    cellGet(i)
+    @i
 }
 
 def scanJsonStringEnd(s: String, startAfterQuote: Int, n: Int): Int = {
-    let i = cellNew(startAfterQuote);
-    let done = cellNew(false);
-    while (!cellGet(done) && cellGet(i) < n) {
-        let c = strByteAt(s, cellGet(i));
-        if (c == 92) cellSet(i, cellGet(i) + 2)
-        else if (c == 34) cellSet(done, true)
-        else cellSet(i, cellGet(i) + 1)
+    let i = cell startAfterQuote;
+    let done = cell false;
+    while (!@done && @i < n) {
+        let c = strByteAt(s, @i);
+        if (c == 92) i <- @i + 2
+        else if (c == 34) done <- true
+        else i <- @i + 1
     };
-    if (cellGet(done)) cellGet(i) else -1
+    if (@done) @i else -1
 }
 
 /// Look up a header value (lowercase name) from `req.reqHeadersJson`, returning `""` if absent.
 pub def reqHeader(req: Request, name: String): String = {
     let s = req.reqHeadersJson;
     let n = strLen(s);
-    let i = cellNew(skipWs(s, 0, n));
-    if (cellGet(i) >= n || strByteAt(s, cellGet(i)) != 123) ""
+    let i = cell skipWs(s, 0, n);
+    if (@i >= n || strByteAt(s, @i) != 123) ""
     else {
-        cellSet(i, skipWs(s, cellGet(i) + 1, n));
-        let found = cellNew("");
-        let stop = cellNew(false);
-        while (!cellGet(stop) && cellGet(i) < n) {
-            if (strByteAt(s, cellGet(i)) != 34) {
-                cellSet(stop, true)
+        i <- skipWs(s, @i + 1, n);
+        let found = cell "";
+        let stop = cell false;
+        while (!@stop && @i < n) {
+            if (strByteAt(s, @i) != 34) {
+                stop <- true
             } else {
-                let kStart = cellGet(i) + 1;
+                let kStart = @i + 1;
                 let kEnd = scanJsonStringEnd(s, kStart, n);
                 if (kEnd < 0) {
-                    cellSet(stop, true)
+                    stop <- true
                 } else {
                     let key = strSlice(s, kStart, kEnd);
                     let afterKey = skipWs(s, kEnd + 1, n);
                     if (afterKey >= n || strByteAt(s, afterKey) != 58) {
-                        cellSet(stop, true)
+                        stop <- true
                     } else {
                         let vPos = skipWs(s, afterKey + 1, n);
                         if (vPos >= n || strByteAt(s, vPos) != 34) {
-                            cellSet(stop, true)
+                            stop <- true
                         } else {
                             let vStart = vPos + 1;
                             let vEnd = scanJsonStringEnd(s, vStart, n);
                             if (vEnd < 0) {
-                                cellSet(stop, true)
+                                stop <- true
                             } else {
                                 if (key == name) {
-                                    cellSet(found, strSlice(s, vStart, vEnd));
-                                    cellSet(stop, true)
+                                    found <- strSlice(s, vStart, vEnd);
+                                    stop <- true
                                 } else {
                                     let next = skipWs(s, vEnd + 1, n);
                                     if (next < n && strByteAt(s, next) == 44) {
-                                        cellSet(i, skipWs(s, next + 1, n))
+                                        i <- skipWs(s, next + 1, n)
                                     } else {
-                                        cellSet(stop, true)
+                                        stop <- true
                                     }
                                 }
                             }
@@ -199,17 +199,17 @@ pub def reqHeader(req: Request, name: String): String = {
                 }
             }
         };
-        cellGet(found)
+        @found
     }
 }
 
-def pushHeaderEntries(b: StringBuf, hs: List (String, String), first: Bool): Void =
+def pushHeaderEntries(b: Bytes, hs: List (String, String), first: Bool): Void =
     match hs {
         Nil -> (),
         Cons((k, v), rest) -> {
-            if (!first) bufPushByte(b, 44) else ();
+            if (!first) bytesPushByte(b, 44) else ();
             pushJsonStr(b, k);
-            bufPushByte(b, 58);
+            bytesPushByte(b, 58);
             pushJsonStr(b, v);
             pushHeaderEntries(b, rest, false)
         },
@@ -217,15 +217,15 @@ def pushHeaderEntries(b: StringBuf, hs: List (String, String), first: Bool): Voi
 
 /// Encode a `Response` as JSON wire format `{"status":...,"headers":{...},"body":...}` for `js/worker.mjs`.
 pub def encodeWireResponse(res: Response): String = {
-    let b = bufNew();
-    bufPushStr(b, "{\"status\":");
-    bufPushStr(b, intToStr(res.resStatus));
-    bufPushStr(b, ",\"headers\":{");
+    let b = bytesNew();
+    bytesPushStr(b, "{\"status\":");
+    bytesPushStr(b, intToStr(res.resStatus));
+    bytesPushStr(b, ",\"headers\":{");
     pushHeaderEntries(b, listRev(res.resHeaders), true);
-    bufPushStr(b, "},\"body\":");
+    bytesPushStr(b, "},\"body\":");
     pushJsonStr(b, res.resBody);
-    bufPushByte(b, 125);
-    bufToString(b)
+    bytesPushByte(b, 125);
+    bytesToString(b)
 }
 
 /// Dispatch an incoming request from `js/worker.mjs` to `handler` and return the wire-encoded response.
