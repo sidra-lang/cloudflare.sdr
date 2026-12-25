@@ -6,8 +6,9 @@ Unofficial [Sidra](https://github.com/sidra-lang/sidra.sdr) bindings and runtime
 
 ## Modules
 
-- `cloudflare.worker` (re-exported by `cloudflare`): HTTP `Method`, `Request`, `Response`, response builders (`text`, `ok`, `json`, `html`, `redirect`, `notFound`, `withHeader`), `reqHeader`, `jsonStr`, and `dispatchFetch` for `--target wasm-gc` and `--target js`.
-- `js/worker.mjs`: Thin Cloudflare Workers ESM adapter (`createFetchHandler(wasmMod, glue)`) that instantiates a Sidra WasmGC module via `instantiateSync` and exposes `export default { fetch(request, env, ctx) }`.
+- `cloudflare.worker` (re-exported by `cloudflare`): HTTP `Method`, `Request`, `Response`, response builders (`text`, `ok`, `json`, `html`, `redirect`, `notFound`, `noContent`, `withHeader`, `withSetCookie`), `urlEncode`/`urlDecode`, `reqQueryParam`, `reqHeader` (case-insensitive, supports object and ordered pair array JSON), `reqCookie`, `reqBearerToken`, `jsonStr`, `encodeWireResponse`, `encodeAsyncWireResponse`, and `dispatchFetch` for `--target wasm-gc` and `--target js`.
+- `cloudflare.host` (re-exported by `cloudflare`): Layer-3 algebraic effect `HostIo` coroutine bridge (`startAsyncFetch`, `resumeAsyncFetch`, `cancelAsyncFetch`) providing direct-style `envGet`, `nowMs`/`nowSec`, `randomBytesB64Url`, D1 SQL (`d1First`, `d1All`, `d1Run`, `d1Batch`, `dbFirst`, `dbAll`, `dbRun`), outbound `httpFetch`, and WebCrypto (`cryptoSha256B64Url`, `cryptoSha256BytesB64Url`, `cryptoHmacSha256B64Url`, `cryptoHmacSha256VerifyB64Url`, `cryptoEd25519VerifyB64Url`, `cryptoEd25519SignB64Url`, `cryptoB64UrlEncodeUtf8`), plus pure-Sidra `constantTimeStrEq`.
+- `js/worker.mjs`: Thin Cloudflare Workers ESM adapter exporting `createFetchHandler(wasmMod, glue)` (sync) and `createAsyncFetchHandler(wasmMod, glue, options)` (async `HostIo` runtime with D1, `fetch`, `env`, CSPRNG, WebCrypto, lossless multi-`Set-Cookie` headers, and `204`/`205`/`304`/`HEAD` null bodies).
 
 ## Quick Start (`--target wasm-gc`)
 

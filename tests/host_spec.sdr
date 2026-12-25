@@ -1,0 +1,196 @@
+// Unit tests for `cloudflare.worker` extended helpers & `cloudflare.host` async effect runtime.
+
+use sys.io.{eprintLn}
+use sys.proc.{exit}
+use std.option.{Some, None}
+use std.result.{Ok, Err}
+use std.str.{strContains, intToStr}
+use std.codec.{VObj, VStr, VInt}
+use json.{parse as jsonParse, stringify as jsonStringify}
+use cloudflare.{
+    Request, Response, Get,
+    ok, json, noContent, withSetCookie,
+    urlEncode, urlDecode, reqQueryParam, reqHeader, reqCookie, reqBearerToken,
+    encodeAsyncWireResponse,
+    HostIo, SqlInt, SqlStr, SqlNull,
+    startAsyncFetch, resumeAsyncFetch, cancelAsyncFetch,
+    constantTimeStrEq,
+    envGet, envGetOr, nowSec, randomBytesB64Url,
+    dbFirst, dbAll, dbRun, d1Batch, httpFetch,
+    cryptoSha256B64Url, cryptoHmacSha256B64Url, cryptoHmacSha256VerifyB64Url,
+    cryptoEd25519VerifyB64Url, cryptoEd25519SignB64Url, cryptoB64UrlEncodeUtf8,
+}
+
+def assertEq(label: String, expected: String, actual: String): Void =
+    if (expected == actual) ()
+    else {
+        eprintLn("FAIL [" + label + "]: expected '" + expected + "', got '" + actual + "'");
+        exit(1)
+    }
+
+def assertTrue(label: String, cond: Bool): Void =
+    if (cond) ()
+    else {
+        eprintLn("FAIL [" + label + "]: expected true");
+        exit(1)
+    }
+
+def mockHandler(req: Request): Response / HostIo = match (req.reqMethod, req.reqPath) {
+    (Get, "/async") -> {
+        let mode = envGetOr("MODE", "dev");
+        let ts = nowSec();
+        let rnd = match randomBytesB64Url(16) { Ok(s) -> s, Err(_) -> "err" };
+        let rowInfo = match dbFirst("SELECT tier FROM users WHERE id = ?", [SqlStr("u1")]) {
+            Ok(Some(_)) -> "found",
+            Ok(None) -> "none",
+            Err(e) -> "err:" + e,
+        };
+        let rowsCount = match dbAll("SELECT id FROM users", []) {
+            Ok(xs) -> match xs { Nil -> 0, Cons(_, _) -> 1 },
+            Err(_) -> -1,
+        };
+        let runChanges = match dbRun("INSERT INTO log(k) VALUES (?)", [SqlInt(ts)]) {
+            Ok(r) -> r.changes,
+            Err(_) -> -1,
+        };
+        let fetched = match httpFetch("POST", "https://oauth.example/token", [("content-type", "application/json")], "{}") {
+            Ok(r) -> intToStr(r.fetchStatus) + ":" + r.fetchBody,
+            Err(e) -> "err:" + e,
+        };
+        let sig = match cryptoHmacSha256B64Url("sec", "msg") { Ok(s) -> s, Err(_) -> "" };
+        let okHmac = match cryptoHmacSha256VerifyB64Url("sec", "msg", sig) { Ok(b) -> b, Err(_) -> false };
+        let okEd = match cryptoEd25519VerifyB64Url("pk", "data", "sig") { Ok(b) -> b, Err(_) -> false };
+        let edSig = match cryptoEd25519SignB64Url("seed", "data") { Ok(s) -> s, Err(_) -> "" };
+        let sha = match cryptoSha256B64Url("abc") { Ok(s) -> s, Err(_) -> "" };
+        let b64 = match cryptoB64UrlEncodeUtf8("hi") { Ok(s) -> s, Err(_) -> "" };
+        let batchOk = match d1Batch("DB", [("DELETE FROM t WHERE id = ?", [SqlNull])]) {
+            Ok(Cons(r, Nil)) -> r.changes,
+            _ -> -1,
+        };
+        let r0 = json(200, jsonStringify(VObj([
+            ("mode", VStr(mode)),
+            ("ts", VInt(ts)),
+            ("rnd", VStr(rnd)),
+            ("row", VStr(rowInfo)),
+            ("rows", VInt(rowsCount)),
+            ("chg", VInt(runChanges)),
+            ("batch", VInt(batchOk)),
+            ("fetch", VStr(fetched)),
+            ("hmacOk", VStr(if (okHmac) "yes" else "no")),
+            ("edOk", VStr(if (okEd) "yes" else "no")),
+            ("edSig", VStr(edSig)),
+            ("sha", VStr(sha)),
+            ("b64", VStr(b64)),
+        ])));
+        let r1 = withSetCookie(r0, "a=1; HttpOnly");
+        withSetCookie(r1, "b=2; Path=/")
+    },
+    (Get, "/env-miss") -> match envGet("MISSING") {
+        Some(v) -> ok(v),
+        None -> noContent(),
+    },
+    _ -> ok("fallback"),
+}
+
+def extractStepId(stepJson: String): Int = match jsonParse(stepJson) {
+    Ok(VObj(fs)) -> {
+        let out = cell -1;
+        for (k, v) in fs {
+            if (k == "stepId") match v { VInt(n) -> out <- n, _ -> () } else ()
+        };
+        @out
+    },
+    _ -> -1,
+}
+
+def extractOpName(stepJson: String): String = match jsonParse(stepJson) {
+    Ok(VObj(fs)) -> {
+        let out = cell "";
+        for (k, v) in fs {
+            if (k == "op") match v {
+                VObj(ofs) -> {
+                    for (ok2, ov2) in ofs {
+                        if (ok2 == "op") match ov2 { VStr(s) -> out <- s, _ -> () } else ()
+                    }
+                },
+                _ -> (),
+            } else ()
+        };
+        @out
+    },
+    _ -> "",
+}
+
+def main(): Void = {
+    // 1. URL encoding/decoding & request helpers
+    assertEq("urlEncode", "a%20b%2Fc%3Dd~_1-2.3", urlEncode("a b/c=d~_1-2.3"));
+    assertEq("urlDecode", "a b/c=d", urlDecode("a+b%2Fc%3Dd"));
+    assertTrue("constantTime_eq", constantTimeStrEq("abc123", "abc123"));
+    assertTrue("constantTime_ne", !constantTimeStrEq("abc123", "abc124"));
+    assertTrue("constantTime_len", !constantTimeStrEq("abc", "abcd"));
+
+    let req = Request {
+        reqMethod: Get,
+        reqRawMethod: "GET",
+        reqPath: "/cb",
+        reqQuery: "?code=xyz%2B1&state=s_1",
+        reqHeadersJson: "{\"Authorization\":\"Bearer tok-99\",\"Cookie\":\"foo=bar; loom_sid=s123; x=1\",\"X-Quoted\":\"a\\\"b\"}",
+        reqBody: "",
+    };
+    assertEq("reqHeader_ci", "a\"b", reqHeader(req, "x-quoted"));
+    assertEq("reqQuery_code", "xyz+1", match reqQueryParam(req, "code") { Some(v) -> v, None -> "" });
+    assertEq("reqQuery_state", "s_1", match reqQueryParam(req, "state") { Some(v) -> v, None -> "" });
+    assertEq("reqCookie", "s123", match reqCookie(req, "loom_sid") { Some(v) -> v, None -> "" });
+    assertEq("reqBearer", "tok-99", match reqBearerToken(req) { Some(v) -> v, None -> "" });
+
+    // 2. Multi Set-Cookie lossless wire encoding
+    let multi = withSetCookie(withSetCookie(ok("ok"), "c1=v1"), "c2=v2");
+    let wire = encodeAsyncWireResponse(multi);
+    assertTrue("multi_cookie_1", strContains(wire, "[\"set-cookie\",\"c1=v1\"]"));
+    assertTrue("multi_cookie_2", strContains(wire, "[\"set-cookie\",\"c2=v2\"]"));
+
+    // 3. Async HostIo step loop with interleaved cancellation test
+    let s1 = startAsyncFetch("GET", "/async", "", "{}", "", mockHandler);
+    let sid1 = extractStepId(s1);
+    assertEq("op_1", "env_get", extractOpName(s1));
+
+    // Start a second request concurrently and cancel it before finishing
+    let sCancel = startAsyncFetch("GET", "/env-miss", "", "{}", "", mockHandler);
+    let sidCancel = extractStepId(sCancel);
+    assertTrue("distinct_step_ids", sidCancel != sid1);
+    cancelAsyncFetch(sidCancel);
+    assertTrue("cancel_idempotent", strContains(resumeAsyncFetch(sidCancel, "{\"ok\":true,\"value\":null}"), "missing_step"));
+
+    let cur = cell s1;
+    let guard = cell 0;
+    while (strContains(@cur, "\"done\":false") && @guard < 20) {
+        guard <- @guard + 1;
+        let id = extractStepId(@cur);
+        let op = extractOpName(@cur);
+        let reply = if (op == "env_get") "{\"ok\":true,\"value\":\"prod\"}"
+            else if (op == "now_ms") "{\"ok\":true,\"value\":1700000000123}"
+            else if (op == "random_bytes") "{\"ok\":true,\"value\":\"rand123\"}"
+            else if (op == "d1_first") "{\"ok\":true,\"value\":{\"tier\":\"owner\"}}"
+            else if (op == "d1_all") "{\"ok\":true,\"value\":[{\"id\":\"u1\"}]}"
+            else if (op == "d1_run") "{\"ok\":true,\"value\":{\"changes\":1,\"lastRowId\":7}}"
+            else if (op == "fetch") "{\"ok\":true,\"value\":{\"status\":200,\"headers\":[],\"body\":\"tok\"}}"
+            else if (op == "crypto_hmac_sign") "{\"ok\":true,\"value\":\"hsig\"}"
+            else if (op == "crypto_hmac_verify") "{\"ok\":true,\"value\":true}"
+            else if (op == "crypto_ed25519_verify") "{\"ok\":true,\"value\":true}"
+            else if (op == "crypto_ed25519_sign") "{\"ok\":true,\"value\":\"esig\"}"
+            else if (op == "crypto_sha256") "{\"ok\":true,\"value\":\"shab64\"}"
+            else if (op == "b64url_encode_utf8") "{\"ok\":true,\"value\":\"aGk\"}"
+            else if (op == "d1_batch") "{\"ok\":true,\"value\":[{\"changes\":2,\"lastRowId\":0}]}"
+            else "{\"ok\":false,\"error\":\"unexpected\"}";
+        cur <- resumeAsyncFetch(id, reply)
+    };
+    let finalWire = @cur;
+    assertTrue("async_done", strContains(finalWire, "\"done\":true"));
+    assertTrue("async_mode", strContains(finalWire, "\\\"mode\\\":\\\"prod\\\""));
+    assertTrue("async_ts", strContains(finalWire, "\\\"ts\\\":1700000000"));
+    assertTrue("async_batch", strContains(finalWire, "\\\"batch\\\":2"));
+    assertTrue("async_ed", strContains(finalWire, "\\\"edOk\\\":\\\"yes\\\""));
+    assertTrue("async_cookie", strContains(finalWire, "[\"set-cookie\",\"b=2; Path=/\"]"));
+
+    printLn("PASS [cloudflare.host]: all assertions passed")
+}
