@@ -1,11 +1,29 @@
 /// Unofficial Sidra bindings and runtime adapters for Cloudflare.
 ///
-/// Currently provides `cloudflare.worker` for building Cloudflare Workers
-/// targeting `--target wasm-gc` or `--target js`.
+/// Provides:
+/// - `cloudflare.worker`: HTTP request/response types, query/cookie/bearer helpers, and sync dispatch.
+/// - `cloudflare.host`: Layer-3 `HostIo` algebraic effect for async D1, outbound `fetch`, `env`,
+///   clock, CSPRNG, and WebCrypto (SHA-256 / HMAC-SHA256 / Ed25519) across `js` and `wasm-gc`.
 
 pub use cloudflare.worker.{
     Method, Get, Post, Put, Delete, Patch, Head, Options, Other,
     Request, Response,
-    parseMethod, text, ok, json, html, redirect, notFound, withHeader,
-    reqHeader, pushJsonStr, jsonStr, encodeWireResponse, dispatchFetch
+    parseMethod, text, ok, json, html, redirect, notFound, noContent,
+    withHeader, withSetCookie,
+    urlEncode, urlDecode, reqQueryParam, reqHeader, reqCookie, reqBearerToken,
+    pushJsonStr, jsonStr, encodeWireResponse, encodeAsyncWireResponse, dispatchFetch
+}
+
+pub use cloudflare.host.{
+    HostIo, SqlValue, SqlNull, SqlBool, SqlInt, SqlFloat, SqlStr,
+    D1RunResult, FetchResponse, AsyncStep, StepDone, StepSuspend,
+    startAsyncFetch, resumeAsyncFetch, cancelAsyncFetch,
+    constantTimeStrEq,
+    envGet, envGetOr, nowMs, nowSec, randomBytesB64Url,
+    d1First, d1All, d1Run, d1Batch, dbFirst, dbAll, dbRun,
+    httpFetch,
+    cryptoSha256B64Url, cryptoSha256BytesB64Url,
+    cryptoHmacSha256B64Url, cryptoHmacSha256VerifyB64Url,
+    cryptoEd25519VerifyB64Url, cryptoEd25519SignB64Url,
+    cryptoB64UrlEncodeUtf8
 }

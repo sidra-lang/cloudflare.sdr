@@ -1,0 +1,439 @@
+/// Async Cloudflare Workers host effects (`cloudflare.host`).
+///
+/// Uses Sidra's Layer-3 algebraic effect (`HostIo`) and first-class continuations
+/// (`Resume String AsyncStep {}`) so Worker handlers can write direct-style code over
+/// Cloudflare D1, outbound HTTP `fetch`, Worker `env`/secrets, clock, CSPRNG, and
+/// WebCrypto (SHA-256, HMAC-SHA256, Ed25519) across `--target js`, `--target wasm-gc`,
+/// and native `sidra test` (with an in-memory mock handler).
+///
+/// Paired with `createAsyncFetchHandler` in `js/worker.mjs`.
+
+use std.list.{listRev, listMap}
+use std.option.{Option, Some, None}
+use std.result.{Result, Ok, Err}
+use std.str.{intToStr}
+use std.codec.{Value, VNull, VBool, VInt, VFloat, VStr, VArr, VObj}
+use json.{parse as jsonParse, stringify as jsonStringify}
+use cloudflare.worker.{
+    Request, Response, parseMethod, encodeAsyncWireResponse,
+}
+
+/// Layer-3 effect representing a single asynchronous Cloudflare Workers host operation.
+pub effect HostIo {
+    def hostCall(opJson: String): String,
+}
+
+/// Typed SQL parameter bound to Cloudflare D1 prepared statements.
+pub data SqlValue {
+    SqlNull,
+    SqlBool(Bool),
+    SqlInt(Int),
+    SqlFloat(Float),
+    SqlStr(String),
+} : Eq
+
+/// Metadata returned by a Cloudflare D1 write query (`run()`).
+pub data D1RunResult {
+    changes: Int,
+    lastRowId: Int,
+} : Eq
+
+/// Response returned by an outbound Cloudflare Workers `fetch(...)` call.
+pub data FetchResponse {
+    fetchStatus: Int,
+    fetchHeaders: List (String, String),
+    fetchBody: String,
+}
+
+/// Coroutine step returned across the Sidra <-> `js/worker.mjs` boundary.
+pub data AsyncStep {
+    StepDone(String),
+    StepSuspend(String, Resume String AsyncStep {}),
+}
+
+def gNextStepId: Cell Int = cell 1
+def gPendingSteps: Cell (List (Int, Resume String AsyncStep {})) = cell Nil
+
+def encodeStepJson(step: AsyncStep): String = match step {
+    StepDone(respJson) -> "{\"done\":true,\"response\":" + respJson + "}",
+    StepSuspend(opJson, k) -> {
+        let id = @gNextStepId;
+        gNextStepId <- id + 1;
+        gPendingSteps <- Cons((id, k), @gPendingSteps);
+        "{\"done\":false,\"stepId\":" + intToStr(id) + ",\"op\":" + opJson + "}"
+    },
+}
+
+def takePendingStep(id: Int): Option (Resume String AsyncStep {}) = {
+    let cur = cell @gPendingSteps;
+    let kept = cell Nil;
+    let found: Cell (Option (Resume String AsyncStep {})) = cell None;
+    while (match @cur { Nil -> false, Cons(_, _) -> true }) {
+        match @cur {
+            Nil -> (),
+            Cons((sid, k), rest) -> {
+                cur <- rest;
+                if (sid == id) {
+                    found <- Some(k)
+                } else {
+                    kept <- Cons((sid, k), @kept)
+                }
+            },
+        }
+    };
+    gPendingSteps <- listRev(@kept);
+    @found
+}
+
+/// Start executing an async Cloudflare Worker handler for an incoming HTTP request.
+pub def startAsyncFetch(
+    method: String,
+    path: String,
+    query: String,
+    headersJson: String,
+    body: String,
+    handler: Request -> Response / HostIo,
+): String = {
+    let req = Request {
+        reqMethod: parseMethod(method),
+        reqRawMethod: method,
+        reqPath: path,
+        reqQuery: query,
+        reqHeadersJson: headersJson,
+        reqBody: body,
+    };
+    let step = match encodeAsyncWireResponse(handler(req)) {
+        wire -> StepDone(wire),
+        effect HostIo.hostCall(opJson), k -> StepSuspend(opJson, k),
+    };
+    encodeStepJson(step)
+}
+
+/// Resume a suspended async Cloudflare Worker handler with the JSON host result.
+pub def resumeAsyncFetch(stepId: Int, resultJson: String): String =
+    match takePendingStep(stepId) {
+        None -> "{\"done\":true,\"error\":\"missing_step\"}",
+        Some(k) -> encodeStepJson(resumeWith(k, resultJson)),
+    }
+
+/// Cancel and release a suspended async Cloudflare Worker continuation (unwinding `defer`s).
+pub def cancelAsyncFetch(stepId: Int): Void = match takePendingStep(stepId) {
+    None -> (),
+    Some(k) -> {
+        let _ = tryDiscontinue(k);
+        ()
+    },
+}
+
+// ============================================================================
+// JSON helpers (internal)
+// ============================================================================
+
+def objField(v: Value, key: String): Option Value = match v {
+    VObj(fs) -> {
+        let cur = cell fs;
+        let found: Cell (Option Value) = cell None;
+        let stop = cell false;
+        while (!@stop) {
+            match @cur {
+                Nil -> stop <- true,
+                Cons((k, fv), rest) -> {
+                    cur <- rest;
+                    if (k == key) {
+                        found <- Some(fv);
+                        stop <- true
+                    } else ()
+                },
+            }
+        };
+        @found
+    },
+    _ -> None,
+}
+
+def hostDecodeOk(raw: String): Result Value String = match jsonParse(raw) {
+    Err(e) -> Err("invalid host response JSON: " + e),
+    Ok(v) -> match objField(v, "ok") {
+        Some(VBool(true)) -> match objField(v, "value") {
+            Some(val) -> Ok(val),
+            None -> Ok(VNull),
+        },
+        _ -> match objField(v, "error") {
+            Some(VStr(msg)) -> Err(msg),
+            _ -> Err("host op failed"),
+        },
+    },
+}
+
+def performOp(fields: List (String, Value)): Result Value String / HostIo =
+    hostDecodeOk(HostIo.hostCall(jsonStringify(VObj(fields))))
+
+def sqlValueToJson(v: SqlValue): Value = match v {
+    SqlNull -> VNull,
+    SqlBool(b) -> VBool(b),
+    SqlInt(n) -> VInt(n),
+    SqlFloat(f) -> VFloat(f),
+    SqlStr(s) -> VStr(s),
+}
+
+def sqlParamsToJson(params: List SqlValue): Value =
+    VArr(listMap(params, sqlValueToJson))
+
+def headersToJson(hs: List (String, String)): Value =
+    VArr(listMap(hs, (p: (String, String)) -> {
+        let (k, v) = p;
+        VArr([VStr(k), VStr(v)])
+    }))
+
+def parseHeadersList(v: Value): List (String, String) = match v {
+    VArr(items) -> {
+        let out = cell Nil;
+        for item in items {
+            match item {
+                VArr(Cons(VStr(k), Cons(VStr(val), _))) -> out <- Cons((k, val), @out),
+                _ -> (),
+            }
+        };
+        listRev(@out)
+    },
+    _ -> Nil,
+}
+
+def parseD1RunMeta(v: Value): D1RunResult = {
+    let ch = match objField(v, "changes") { Some(VInt(n)) -> n, _ -> 0 };
+    let lid = match objField(v, "lastRowId") { Some(VInt(n)) -> n, _ -> 0 };
+    D1RunResult { changes: ch, lastRowId: lid }
+}
+
+// ============================================================================
+// Pure Sidra constant-time equality
+// ============================================================================
+
+/// Constant-time string comparison (returns `false` immediately only when lengths differ).
+pub def constantTimeStrEq(a: String, b: String): Bool = {
+    let la = strLen(a);
+    let lb = strLen(b);
+    if (la != lb) {
+        false
+    } else {
+        let diff = cell 0;
+        let i = cell 0;
+        while (@i < la) {
+            diff <- @diff | (strByteAt(a, @i) ^ strByteAt(b, @i));
+            i <- @i + 1
+        };
+        @diff == 0
+    }
+}
+
+// ============================================================================
+// Worker Environment, Clock & CSPRNG
+// ============================================================================
+
+/// Read a string environment variable or secret from Cloudflare `env`.
+pub def envGet(name: String): Option String / HostIo =
+    match performOp([("op", VStr("env_get")), ("name", VStr(name))]) {
+        Ok(VStr(s)) -> Some(s),
+        _ -> None,
+    }
+
+/// Read a string environment variable or secret, returning `fallback` when unset.
+pub def envGetOr(name: String, fallback: String): String / HostIo =
+    match envGet(name) {
+        Some(s) -> s,
+        None -> fallback,
+    }
+
+/// Current wall-clock timestamp in Unix milliseconds (`Date.now()`).
+pub def nowMs(): Int / HostIo =
+    match performOp([("op", VStr("now_ms"))]) {
+        Ok(VInt(n)) -> n,
+        _ -> 0,
+    }
+
+/// Current wall-clock timestamp in Unix seconds.
+pub def nowSec(): Int / HostIo = nowMs() / 1000
+
+/// Generate `len` cryptographically secure random bytes encoded as unpadded Base64URL.
+pub def randomBytesB64Url(len: Int): Result String String / HostIo =
+    match performOp([("op", VStr("random_bytes")), ("len", VInt(len))]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected random_bytes result"),
+        Err(e) -> Err(e),
+    }
+
+// ============================================================================
+// Cloudflare D1 SQL Helpers
+// ============================================================================
+
+/// Run a parameterized D1 query returning the first row object (`None` if no row matched).
+pub def d1First(binding: String, sql: String, params: List SqlValue): Result (Option Value) String / HostIo =
+    match performOp([
+        ("op", VStr("d1_first")),
+        ("binding", VStr(binding)),
+        ("sql", VStr(sql)),
+        ("params", sqlParamsToJson(params)),
+    ]) {
+        Ok(VNull) -> Ok(None),
+        Ok(row) -> Ok(Some(row)),
+        Err(e) -> Err(e),
+    }
+
+/// Run a parameterized D1 query returning all matching row objects.
+pub def d1All(binding: String, sql: String, params: List SqlValue): Result (List Value) String / HostIo =
+    match performOp([
+        ("op", VStr("d1_all")),
+        ("binding", VStr(binding)),
+        ("sql", VStr(sql)),
+        ("params", sqlParamsToJson(params)),
+    ]) {
+        Ok(VArr(rows)) -> Ok(rows),
+        Ok(_) -> Err("unexpected d1_all result"),
+        Err(e) -> Err(e),
+    }
+
+/// Run a parameterized D1 mutating statement returning `changes` and `lastRowId`.
+pub def d1Run(binding: String, sql: String, params: List SqlValue): Result D1RunResult String / HostIo =
+    match performOp([
+        ("op", VStr("d1_run")),
+        ("binding", VStr(binding)),
+        ("sql", VStr(sql)),
+        ("params", sqlParamsToJson(params)),
+    ]) {
+        Ok(v) -> Ok(parseD1RunMeta(v)),
+        Err(e) -> Err(e),
+    }
+
+/// Execute multiple parameterized D1 statements atomically via `db.batch(...)`.
+pub def d1Batch(binding: String, stmts: List (String, List SqlValue)): Result (List D1RunResult) String / HostIo = {
+    let stmtVals = listMap(stmts, (st: (String, List SqlValue)) -> {
+        let (sql, params) = st;
+        VObj([("sql", VStr(sql)), ("params", sqlParamsToJson(params))])
+    });
+    match performOp([
+        ("op", VStr("d1_batch")),
+        ("binding", VStr(binding)),
+        ("stmts", VArr(stmtVals)),
+    ]) {
+        Ok(VArr(items)) -> Ok(listMap(items, parseD1RunMeta)),
+        Ok(_) -> Err("unexpected d1_batch result"),
+        Err(e) -> Err(e),
+    }
+}
+
+/// Shorthand for `d1First("DB", sql, params)`.
+pub def dbFirst(sql: String, params: List SqlValue): Result (Option Value) String / HostIo =
+    d1First("DB", sql, params)
+
+/// Shorthand for `d1All("DB", sql, params)`.
+pub def dbAll(sql: String, params: List SqlValue): Result (List Value) String / HostIo =
+    d1All("DB", sql, params)
+
+/// Shorthand for `d1Run("DB", sql, params)`.
+pub def dbRun(sql: String, params: List SqlValue): Result D1RunResult String / HostIo =
+    d1Run("DB", sql, params)
+
+// ============================================================================
+// Outbound HTTP `fetch`
+// ============================================================================
+
+/// Issue an outbound HTTP/HTTPS request via the Cloudflare Workers global `fetch`.
+pub def httpFetch(
+    method: String,
+    url: String,
+    headers: List (String, String),
+    body: String,
+): Result FetchResponse String / HostIo =
+    match performOp([
+        ("op", VStr("fetch")),
+        ("method", VStr(method)),
+        ("url", VStr(url)),
+        ("headers", headersToJson(headers)),
+        ("body", VStr(body)),
+    ]) {
+        Ok(v) -> {
+            let status = match objField(v, "status") { Some(VInt(n)) -> n, _ -> 0 };
+            let hdrs = match objField(v, "headers") { Some(h) -> parseHeadersList(h), _ -> Nil };
+            let respBody = match objField(v, "body") { Some(VStr(s)) -> s, _ -> "" };
+            Ok(FetchResponse { fetchStatus: status, fetchHeaders: hdrs, fetchBody: respBody })
+        },
+        Err(e) -> Err(e),
+    }
+
+// ============================================================================
+// WebCrypto (SHA-256, HMAC-SHA256, Ed25519)
+// ============================================================================
+
+/// Compute SHA-256 digest of a UTF-8 string and return unpadded Base64URL.
+pub def cryptoSha256B64Url(input: String): Result String String / HostIo =
+    match performOp([("op", VStr("crypto_sha256")), ("data", VStr(input))]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected crypto_sha256 result"),
+        Err(e) -> Err(e),
+    }
+
+/// Compute SHA-256 digest of raw bytes (supplied as Base64URL) and return unpadded Base64URL.
+pub def cryptoSha256BytesB64Url(dataB64Url: String): Result String String / HostIo =
+    match performOp([("op", VStr("crypto_sha256_bytes")), ("dataB64", VStr(dataB64Url))]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected crypto_sha256_bytes result"),
+        Err(e) -> Err(e),
+    }
+
+/// Compute HMAC-SHA256 over UTF-8 `data` with UTF-8 `secret`, returning unpadded Base64URL.
+pub def cryptoHmacSha256B64Url(secret: String, input: String): Result String String / HostIo =
+    match performOp([
+        ("op", VStr("crypto_hmac_sign")),
+        ("secret", VStr(secret)),
+        ("data", VStr(input)),
+    ]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected crypto_hmac_sign result"),
+        Err(e) -> Err(e),
+    }
+
+/// Verify an unpadded Base64URL HMAC-SHA256 signature over UTF-8 `data`.
+pub def cryptoHmacSha256VerifyB64Url(secret: String, input: String, sigB64Url: String): Result Bool String / HostIo =
+    match performOp([
+        ("op", VStr("crypto_hmac_verify")),
+        ("secret", VStr(secret)),
+        ("data", VStr(input)),
+        ("sigB64", VStr(sigB64Url)),
+    ]) {
+        Ok(VBool(b)) -> Ok(b),
+        Ok(_) -> Err("unexpected crypto_hmac_verify result"),
+        Err(e) -> Err(e),
+    }
+
+/// Verify an Ed25519 signature (64-byte raw, Base64URL) against a raw 32-byte public key (Base64URL).
+pub def cryptoEd25519VerifyB64Url(pubKeyB64Url: String, input: String, sigB64Url: String): Result Bool String / HostIo =
+    match performOp([
+        ("op", VStr("crypto_ed25519_verify")),
+        ("pubKeyB64", VStr(pubKeyB64Url)),
+        ("data", VStr(input)),
+        ("sigB64", VStr(sigB64Url)),
+    ]) {
+        Ok(VBool(b)) -> Ok(b),
+        Ok(_) -> Err("unexpected crypto_ed25519_verify result"),
+        Err(e) -> Err(e),
+    }
+
+/// Sign UTF-8 `data` with a raw 32-byte Ed25519 private seed (Base64URL), returning Base64URL signature.
+pub def cryptoEd25519SignB64Url(seedB64Url: String, input: String): Result String String / HostIo =
+    match performOp([
+        ("op", VStr("crypto_ed25519_sign")),
+        ("seedB64", VStr(seedB64Url)),
+        ("data", VStr(input)),
+    ]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected crypto_ed25519_sign result"),
+        Err(e) -> Err(e),
+    }
+
+/// Encode UTF-8 text as unpadded Base64URL via the host (or pure fallback helper for JS/WasmGC).
+pub def cryptoB64UrlEncodeUtf8(input: String): Result String String / HostIo =
+    match performOp([("op", VStr("b64url_encode_utf8")), ("data", VStr(input))]) {
+        Ok(VStr(s)) -> Ok(s),
+        Ok(_) -> Err("unexpected b64url_encode_utf8 result"),
+        Err(e) -> Err(e),
+    }
