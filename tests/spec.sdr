@@ -4,70 +4,70 @@ use sys.io.{eprintLn}
 use sys.proc.{exit}
 
 use cloudflare.{
-    Method, Get, Post, Put, Delete, Patch, Head, Options, Other,
-    Request, Response,
-    parseMethod, text, ok, json, html, redirect, notFound, withHeader,
-    reqHeader, jsonStr, encodeWireResponse, dispatchFetch
+  Method, Get, Post, Put, Delete, Patch, Head, Options, Other,
+  Request, Response,
+  parseMethod, text, ok, json, html, redirect, notFound, withHeader,
+  reqHeader, jsonStr, encodeWireResponse, dispatchFetch
 }
 
 def assertEq(label: String, expected: String, actual: String): Void =
-    if (expected == actual) ()
-    else {
-        eprintLn("FAIL [" + label + "]: expected '" + expected + "', got '" + actual + "'");
-        exit(1)
-    }
+  if (expected == actual) ()
+  else {
+    eprintLn("FAIL [" + label + "]: expected '" + expected + "', got '" + actual + "'");
+    exit(1)
+  }
 
 def handleTest(req: Request): Response = match (req.reqMethod, req.reqPath) {
-    (Get, "/") -> withHeader(ok("hello"), "x-custom", "yes"),
-    (Get, "/json") -> json(200, "{\"ua\":" + jsonStr(reqHeader(req, "user-agent")) + "}"),
-    (Get, "/html") -> html(200, "<h1>hi</h1>"),
-    (Get, "/redir") -> redirect(302, "https://example.com/"),
-    (Post, "/echo") -> ok("body=" + req.reqBody + ",q=" + req.reqQuery),
-    _ -> notFound("missing: " + req.reqRawMethod + " " + req.reqPath),
+  (Get, "/") -> withHeader(ok("hello"), "x-custom", "yes"),
+  (Get, "/json") -> json(200, "{\"ua\":" + jsonStr(reqHeader(req, "user-agent")) + "}"),
+  (Get, "/html") -> html(200, "<h1>hi</h1>"),
+  (Get, "/redir") -> redirect(302, "https://example.com/"),
+  (Post, "/echo") -> ok("body=" + req.reqBody + ",q=" + req.reqQuery),
+  _ -> notFound("missing: " + req.reqRawMethod + " " + req.reqPath),
 }
 
 def main(): Void = {
-    let m1 = match parseMethod("GET") { Get -> "get", _ -> "other" };
-    assertEq("parseMethod_get", "get", m1);
-    let m2 = match parseMethod("TRACE") { Other(s) -> s, _ -> "bad" };
-    assertEq("parseMethod_other", "TRACE", m2);
+  let m1 = match parseMethod("GET") { Get -> "get", _ -> "other" };
+  assertEq("parseMethod_get", "get", m1);
+  let m2 = match parseMethod("TRACE") { Other(s) -> s, _ -> "bad" };
+  assertEq("parseMethod_other", "TRACE", m2);
 
-    assertEq("jsonStr_escape", "\"a\\\"b\\nc\\\\d\"", jsonStr("a\"b\nc\\d"));
+  assertEq("jsonStr_escape", "\"a\\\"b\\nc\\\\d\"", jsonStr("a\"b\nc\\d"));
 
-    let r1 = dispatchFetch("GET", "/", "", "{}", "", handleTest);
-    assertEq(
-        "dispatch_get_root",
-        "{\"status\":200,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\",\"x-custom\":\"yes\"},\"body\":\"hello\"}",
-        r1
-    );
+  let r1 = dispatchFetch("GET", "/", "", "{}", "", handleTest);
+  assertEq(
+    "dispatch_get_root",
+    "{\"status\":200,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\",\"x-custom\":\"yes\"},\"body\":\"hello\"}",
+    r1
+  );
 
-    let r2 = dispatchFetch("GET", "/json", "", "{\"accept\":\"*/*\",\"user-agent\":\"sidra/1.0\"}", "", handleTest);
-    assertEq(
-        "dispatch_json_header",
-        "{\"status\":200,\"headers\":{\"content-type\":\"application/json; charset=utf-8\"},\"body\":\"{\\\"ua\\\":\\\"sidra/1.0\\\"}\"}",
-        r2
-    );
+  let r2 = dispatchFetch("GET", "/json", "", "{\"accept\":\"*/*\",\"user-agent\":\"sidra/1.0\"}", "", handleTest);
+  assertEq(
+    "dispatch_json_header",
+    "{\"status\":200,\"headers\":{\"content-type\":\"application/json; charset=utf-8\"},\"body\":\"{\\\"ua\\\":\\\"sidra/1.0\\\"}\"}",
+    r2
+  );
 
-    let r3 = dispatchFetch("POST", "/echo", "?x=1", "{}", "ping", handleTest);
-    assertEq(
-        "dispatch_post_echo",
-        "{\"status\":200,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\"},\"body\":\"body=ping,q=?x=1\"}",
-        r3
-    );
+  let r3 = dispatchFetch("POST", "/echo", "?x=1", "{}", "ping", handleTest);
+  assertEq(
+    "dispatch_post_echo",
+    "{\"status\":200,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\"},\"body\":\"body=ping,q=?x=1\"}",
+    r3
+  );
 
-    let r4 = dispatchFetch("GET", "/redir", "", "{}", "", handleTest);
-    assertEq(
-        "dispatch_redirect",
-        "{\"status\":302,\"headers\":{\"location\":\"https://example.com/\"},\"body\":\"\"}",
-        r4
-    );
+  let r4 = dispatchFetch("GET", "/redir", "", "{}", "", handleTest);
+  assertEq(
+    "dispatch_redirect",
+    "{\"status\":302,\"headers\":{\"location\":\"https://example.com/\"},\"body\":\"\"}",
+    r4
+  );
 
-    let r5 = dispatchFetch("DELETE", "/nope", "", "{}", "", handleTest);
-    assertEq(
-        "dispatch_404",
-        "{\"status\":404,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\"},\"body\":\"missing: DELETE /nope\"}",
-        r5
-    );
+  let r5 = dispatchFetch("DELETE", "/nope", "", "{}", "", handleTest);
+  assertEq(
+    "dispatch_404",
+    "{\"status\":404,\"headers\":{\"content-type\":\"text/plain; charset=utf-8\"},\"body\":\"missing: DELETE /nope\"}",
+    r5
+  );
 
-    printLn("PASS [cloudflare.worker]: all assertions passed")
+  printLn("PASS [cloudflare.worker]: all assertions passed")
 }

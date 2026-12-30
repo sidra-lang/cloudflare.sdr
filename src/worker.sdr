@@ -10,400 +10,400 @@ use std.codec.{VObj, VArr, VStr}
 
 /// HTTP request method.
 pub data Method {
-    Get,
-    Post,
-    Put,
-    Delete,
-    Patch,
-    Head,
-    Options,
-    Other(String),
+  Get,
+  Post,
+  Put,
+  Delete,
+  Patch,
+  Head,
+  Options,
+  Other(String),
 } : Eq
 
 /// Incoming HTTP request passed to a Worker handler.
 pub data Request {
-    reqMethod: Method,
-    reqRawMethod: String,
-    reqPath: String,
-    reqQuery: String,
-    reqHeadersJson: String,
-    reqBody: String,
+  reqMethod: Method,
+  reqRawMethod: String,
+  reqPath: String,
+  reqQuery: String,
+  reqHeadersJson: String,
+  reqBody: String,
 }
 
 /// Outgoing HTTP response returned by a Worker handler.
 pub data Response {
-    resStatus: Int,
-    resHeaders: List (String, String),
-    resBody: String,
+  resStatus: Int,
+  resHeaders: List (String, String),
+  resBody: String,
 }
 
 /// Parse an uppercase HTTP method string into a `Method`.
 pub def parseMethod(m: String): Method =
-    if (m == "GET") Get
-    else if (m == "POST") Post
-    else if (m == "PUT") Put
-    else if (m == "DELETE") Delete
-    else if (m == "PATCH") Patch
-    else if (m == "HEAD") Head
-    else if (m == "OPTIONS") Options
-    else Other(m)
+  if (m == "GET") Get
+  else if (m == "POST") Post
+  else if (m == "PUT") Put
+  else if (m == "DELETE") Delete
+  else if (m == "PATCH") Patch
+  else if (m == "HEAD") Head
+  else if (m == "OPTIONS") Options
+  else Other(m)
 
 /// Build a `text/plain; charset=utf-8` response.
 pub def text(status: Int, body: String): Response =
-    Response {
-        resStatus: status,
-        resHeaders: [("content-type", "text/plain; charset=utf-8")],
-        resBody: body,
-    }
+  Response {
+    resStatus: status,
+    resHeaders: [("content-type", "text/plain; charset=utf-8")],
+    resBody: body,
+  }
 
 /// Build a `200 OK` plain-text response.
 pub def ok(body: String): Response = text(200, body)
 
 /// Build an `application/json; charset=utf-8` response from a serialized JSON string.
 pub def json(status: Int, jsonBody: String): Response =
-    Response {
-        resStatus: status,
-        resHeaders: [("content-type", "application/json; charset=utf-8")],
-        resBody: jsonBody,
-    }
+  Response {
+    resStatus: status,
+    resHeaders: [("content-type", "application/json; charset=utf-8")],
+    resBody: jsonBody,
+  }
 
 /// Build a `text/html; charset=utf-8` response.
 pub def html(status: Int, htmlBody: String): Response =
-    Response {
-        resStatus: status,
-        resHeaders: [("content-type", "text/html; charset=utf-8")],
-        resBody: htmlBody,
-    }
+  Response {
+    resStatus: status,
+    resHeaders: [("content-type", "text/html; charset=utf-8")],
+    resBody: htmlBody,
+  }
 
 /// Build an HTTP redirect response (`301`, `302`, `307`, `308`, etc.).
 pub def redirect(status: Int, location: String): Response =
-    Response {
-        resStatus: status,
-        resHeaders: [("location", location)],
-        resBody: "",
-    }
+  Response {
+    resStatus: status,
+    resHeaders: [("location", location)],
+    resBody: "",
+  }
 
 /// Build a `404 Not Found` plain-text response.
 pub def notFound(msg: String): Response = text(404, msg)
 
 /// Build a `204 No Content` response.
 pub def noContent(): Response =
-    Response {
-        resStatus: 204,
-        resHeaders: Nil,
-        resBody: "",
-    }
+  Response {
+    resStatus: 204,
+    resHeaders: Nil,
+    resBody: "",
+  }
 
 /// Prepend/set a response header on `res`.
 pub def withHeader(res: Response, name: String, value: String): Response =
-    Response {
-        resStatus: res.resStatus,
-        resHeaders: Cons((name, value), res.resHeaders),
-        resBody: res.resBody,
-    }
+  Response {
+    resStatus: res.resStatus,
+    resHeaders: Cons((name, value), res.resHeaders),
+    resBody: res.resBody,
+  }
 
 /// Append a `set-cookie` header (preserving multiple cookies when encoded via `encodeAsyncWireResponse`).
 pub def withSetCookie(res: Response, cookieValue: String): Response =
-    withHeader(res, "set-cookie", cookieValue)
+  withHeader(res, "set-cookie", cookieValue)
 
 def asciiLowerByte(c: Int): Int =
-    if (c >= 65 && c <= 90) c + 32 else c
+  if (c >= 65 && c <= 90) c + 32 else c
 
 def strAsciiLower(s: String): String = {
-    let b = bytesNew();
-    let n = strLen(s);
-    let i = cell 0;
-    while (@i < n) {
-        bytesPushByte(b, asciiLowerByte(strByteAt(s, @i)));
-        i <- @i + 1
-    };
-    bytesToString(b)
+  let b = bytesNew();
+  let n = strLen(s);
+  let i = cell 0;
+  while (@i < n) {
+    bytesPushByte(b, asciiLowerByte(strByteAt(s, @i)));
+    i <- @i + 1
+  };
+  bytesToString(b)
 }
 
 def hexVal(c: Int): Int =
-    if (c >= 48 && c <= 57) c - 48
-    else if (c >= 65 && c <= 70) c - 55
-    else if (c >= 97 && c <= 102) c - 87
-    else -1
+  if (c >= 48 && c <= 57) c - 48
+  else if (c >= 65 && c <= 70) c - 55
+  else if (c >= 97 && c <= 102) c - 87
+  else -1
 
 def isUnreservedUrlByte(c: Int): Bool =
-    (c >= 65 && c <= 90)
-    || (c >= 97 && c <= 122)
-    || (c >= 48 && c <= 57)
-    || c == 45 || c == 95 || c == 46 || c == 126
+  (c >= 65 && c <= 90)
+  || (c >= 97 && c <= 122)
+  || (c >= 48 && c <= 57)
+  || c == 45 || c == 95 || c == 46 || c == 126
 
 def hexUpper(n: Int): Int =
-    if (n < 10) 48 + n else 55 + n
+  if (n < 10) 48 + n else 55 + n
 
 /// Percent-encode a string for URL query parameter keys/values (RFC 3986 unreserved bytes preserved).
 pub def urlEncode(s: String): String = {
-    let b = bytesNew();
-    let n = strLen(s);
-    let i = cell 0;
-    while (@i < n) {
-        let c = strByteAt(s, @i);
-        if (isUnreservedUrlByte(c)) {
-            bytesPushByte(b, c)
-        } else {
-            bytesPushByte(b, 37);
-            bytesPushByte(b, hexUpper((c >>> 4) & 15));
-            bytesPushByte(b, hexUpper(c & 15))
-        };
-        i <- @i + 1
+  let b = bytesNew();
+  let n = strLen(s);
+  let i = cell 0;
+  while (@i < n) {
+    let c = strByteAt(s, @i);
+    if (isUnreservedUrlByte(c)) {
+      bytesPushByte(b, c)
+    } else {
+      bytesPushByte(b, 37);
+      bytesPushByte(b, hexUpper((c >>> 4) & 15));
+      bytesPushByte(b, hexUpper(c & 15))
     };
-    bytesToString(b)
+    i <- @i + 1
+  };
+  bytesToString(b)
 }
 
 /// Percent-decode an `application/x-www-form-urlencoded` component (`+` -> space, `%XX` -> byte).
 pub def urlDecode(s: String): String = {
-    let b = bytesNew();
-    let n = strLen(s);
-    let i = cell 0;
-    while (@i < n) {
-        let c = strByteAt(s, @i);
-        if (c == 43) {
-            bytesPushByte(b, 32);
-            i <- @i + 1
-        } else if (c == 37 && @i + 2 < n) {
-            let hi = hexVal(strByteAt(s, @i + 1));
-            let lo = hexVal(strByteAt(s, @i + 2));
-            if (hi >= 0 && lo >= 0) {
-                bytesPushByte(b, (hi << 4) | lo);
-                i <- @i + 3
-            } else {
-                bytesPushByte(b, c);
-                i <- @i + 1
-            }
-        } else {
-            bytesPushByte(b, c);
-            i <- @i + 1
-        }
-    };
-    bytesToString(b)
+  let b = bytesNew();
+  let n = strLen(s);
+  let i = cell 0;
+  while (@i < n) {
+    let c = strByteAt(s, @i);
+    if (c == 43) {
+      bytesPushByte(b, 32);
+      i <- @i + 1
+    } else if (c == 37 && @i + 2 < n) {
+      let hi = hexVal(strByteAt(s, @i + 1));
+      let lo = hexVal(strByteAt(s, @i + 2));
+      if (hi >= 0 && lo >= 0) {
+        bytesPushByte(b, (hi << 4) | lo);
+        i <- @i + 3
+      } else {
+        bytesPushByte(b, c);
+        i <- @i + 1
+      }
+    } else {
+      bytesPushByte(b, c);
+      i <- @i + 1
+    }
+  };
+  bytesToString(b)
 }
 
 /// Look up a URL query parameter by exact key from `req.reqQuery` (with optional leading `?`).
 pub def reqQueryParam(req: Request, name: String): Option String = {
-    let raw = req.reqQuery;
-    let n = strLen(raw);
-    let start = if (n > 0 && strByteAt(raw, 0) == 63) 1 else 0;
-    let i = cell start;
-    let found: Cell (Option String) = cell None;
-    let stop = cell false;
-    while (!@stop && @i < n) {
-        let amp = cell @i;
-        while (@amp < n && strByteAt(raw, @amp) != 38) {
-            amp <- @amp + 1
-        };
-        let eq = cell @i;
-        while (@eq < @amp && strByteAt(raw, @eq) != 61) {
-            eq <- @eq + 1
-        };
-        let k = urlDecode(strSlice(raw, @i, @eq));
-        if (k == name) {
-            let v = if (@eq < @amp) urlDecode(strSlice(raw, @eq + 1, @amp)) else "";
-            found <- Some(v);
-            stop <- true
-        } else {
-            i <- @amp + 1
-        }
+  let raw = req.reqQuery;
+  let n = strLen(raw);
+  let start = if (n > 0 && strByteAt(raw, 0) == 63) 1 else 0;
+  let i = cell start;
+  let found: Cell (Option String) = cell None;
+  let stop = cell false;
+  while (!@stop && @i < n) {
+    let amp = cell @i;
+    while (@amp < n && strByteAt(raw, @amp) != 38) {
+      amp <- @amp + 1
     };
-    @found
+    let eq = cell @i;
+    while (@eq < @amp && strByteAt(raw, @eq) != 61) {
+      eq <- @eq + 1
+    };
+    let k = urlDecode(strSlice(raw, @i, @eq));
+    if (k == name) {
+      let v = if (@eq < @amp) urlDecode(strSlice(raw, @eq + 1, @amp)) else "";
+      found <- Some(v);
+      stop <- true
+    } else {
+      i <- @amp + 1
+    }
+  };
+  @found
 }
 
 def hexLower(n: Int): Int =
-    if (n < 10) 48 + n else 87 + n
+  if (n < 10) 48 + n else 87 + n
 
 /// Append a JSON-escaped string (including surrounding quotes) to `b`.
 pub def pushJsonStr(b: Bytes, s: String): Void = {
-    bytesPushByte(b, 34);
-    let n = strLen(s);
-    let i = cell 0;
-    while (@i < n) {
-        let c = strByteAt(s, @i);
-        if (c == 34) bytesPushStr(b, "\\\"")
-        else if (c == 92) bytesPushStr(b, "\\\\")
-        else if (c == 10) bytesPushStr(b, "\\n")
-        else if (c == 13) bytesPushStr(b, "\\r")
-        else if (c == 9) bytesPushStr(b, "\\t")
-        else if (c < 32) {
-            bytesPushStr(b, "\\u00");
-            bytesPushByte(b, hexLower((c >>> 4) & 15));
-            bytesPushByte(b, hexLower(c & 15))
-        } else {
-            bytesPushByte(b, c)
-        };
-        i <- @i + 1
+  bytesPushByte(b, 34);
+  let n = strLen(s);
+  let i = cell 0;
+  while (@i < n) {
+    let c = strByteAt(s, @i);
+    if (c == 34) bytesPushStr(b, "\\\"")
+    else if (c == 92) bytesPushStr(b, "\\\\")
+    else if (c == 10) bytesPushStr(b, "\\n")
+    else if (c == 13) bytesPushStr(b, "\\r")
+    else if (c == 9) bytesPushStr(b, "\\t")
+    else if (c < 32) {
+      bytesPushStr(b, "\\u00");
+      bytesPushByte(b, hexLower((c >>> 4) & 15));
+      bytesPushByte(b, hexLower(c & 15))
+    } else {
+      bytesPushByte(b, c)
     };
-    bytesPushByte(b, 34)
+    i <- @i + 1
+  };
+  bytesPushByte(b, 34)
 }
 
 /// Encode `s` as a JSON string literal.
 pub def jsonStr(s: String): String = {
-    let b = bytesNew();
-    pushJsonStr(b, s);
-    bytesToString(b)
+  let b = bytesNew();
+  pushJsonStr(b, s);
+  bytesToString(b)
 }
 
 /// Look up a header value (case-insensitive ASCII name) from `req.reqHeadersJson`, returning `""` if absent.
 /// Supports both JSON object `{"k":"v"}` and ordered pair array `[["k","v"], ...]`.
 pub def reqHeader(req: Request, name: String): String = {
-    let target = strAsciiLower(name);
-    match jsonParse(req.reqHeadersJson) {
-        Ok(VObj(fs)) -> {
-            let cur = cell fs;
-            let found = cell "";
-            let done = cell false;
-            while (!@done) {
-                match @cur {
-                    Nil -> done <- true,
-                    Cons((k, v), rest) -> {
-                        cur <- rest;
-                        if (strAsciiLower(k) == target) {
-                            match v {
-                                VStr(s) -> { found <- s; done <- true },
-                                _ -> (),
-                            }
-                        } else ()
-                    },
-                }
-            };
-            @found
-        },
-        Ok(VArr(items)) -> {
-            let cur = cell items;
-            let found = cell "";
-            let done = cell false;
-            while (!@done) {
-                match @cur {
-                    Nil -> done <- true,
-                    Cons(VArr(Cons(VStr(k), Cons(VStr(v), _))), rest) -> {
-                        cur <- rest;
-                        if (strAsciiLower(k) == target) {
-                            found <- v;
-                            done <- true
-                        } else ()
-                    },
-                    Cons(_, rest) -> cur <- rest,
-                }
-            };
-            @found
-        },
-        _ -> "",
-    }
+  let target = strAsciiLower(name);
+  match jsonParse(req.reqHeadersJson) {
+    Ok(VObj(fs)) -> {
+      let cur = cell fs;
+      let found = cell "";
+      let done = cell false;
+      while (!@done) {
+        match @cur {
+          Nil -> done <- true,
+          Cons((k, v), rest) -> {
+            cur <- rest;
+            if (strAsciiLower(k) == target) {
+              match v {
+                VStr(s) -> { found <- s; done <- true },
+                _ -> (),
+              }
+            } else ()
+          },
+        }
+      };
+      @found
+    },
+    Ok(VArr(items)) -> {
+      let cur = cell items;
+      let found = cell "";
+      let done = cell false;
+      while (!@done) {
+        match @cur {
+          Nil -> done <- true,
+          Cons(VArr(Cons(VStr(k), Cons(VStr(v), _))), rest) -> {
+            cur <- rest;
+            if (strAsciiLower(k) == target) {
+              found <- v;
+              done <- true
+            } else ()
+          },
+          Cons(_, rest) -> cur <- rest,
+        }
+      };
+      @found
+    },
+    _ -> "",
+  }
 }
 
 /// Extract a named cookie value from the request `Cookie` header.
 pub def reqCookie(req: Request, name: String): Option String = {
-    let hdr = reqHeader(req, "cookie");
-    let n = strLen(hdr);
-    let i = cell 0;
-    let found: Cell (Option String) = cell None;
-    let stop = cell false;
-    while (!@stop && @i < n) {
-        let semi = cell @i;
-        while (@semi < n && strByteAt(hdr, @semi) != 59) {
-            semi <- @semi + 1
-        };
-        let part = strTrim(strSlice(hdr, @i, @semi));
-        let pn = strLen(part);
-        let eq = cell 0;
-        while (@eq < pn && strByteAt(part, @eq) != 61) {
-            eq <- @eq + 1
-        };
-        if (@eq < pn) {
-            let k = strTrim(strSlice(part, 0, @eq));
-            if (k == name) {
-                found <- Some(strTrim(strSlice(part, @eq + 1, pn)));
-                stop <- true
-            } else ()
-        } else ();
-        i <- @semi + 1
+  let hdr = reqHeader(req, "cookie");
+  let n = strLen(hdr);
+  let i = cell 0;
+  let found: Cell (Option String) = cell None;
+  let stop = cell false;
+  while (!@stop && @i < n) {
+    let semi = cell @i;
+    while (@semi < n && strByteAt(hdr, @semi) != 59) {
+      semi <- @semi + 1
     };
-    @found
+    let part = strTrim(strSlice(hdr, @i, @semi));
+    let pn = strLen(part);
+    let eq = cell 0;
+    while (@eq < pn && strByteAt(part, @eq) != 61) {
+      eq <- @eq + 1
+    };
+    if (@eq < pn) {
+      let k = strTrim(strSlice(part, 0, @eq));
+      if (k == name) {
+        found <- Some(strTrim(strSlice(part, @eq + 1, pn)));
+        stop <- true
+      } else ()
+    } else ();
+    i <- @semi + 1
+  };
+  @found
 }
 
 /// Extract a Bearer token from `Authorization: Bearer <token>`.
 pub def reqBearerToken(req: Request): Option String = {
-    let auth = strTrim(reqHeader(req, "authorization"));
-    if (strLen(auth) > 7 && strAsciiLower(strSlice(auth, 0, 7)) == "bearer ") {
-        let tok = strTrim(strSlice(auth, 7, strLen(auth)));
-        if (strLen(tok) > 0) Some(tok) else None
-    } else if (strStartsWith(auth, "Bearer ")) {
-        let tok = strTrim(strSlice(auth, 7, strLen(auth)));
-        if (strLen(tok) > 0) Some(tok) else None
-    } else None
+  let auth = strTrim(reqHeader(req, "authorization"));
+  if (strLen(auth) > 7 && strAsciiLower(strSlice(auth, 0, 7)) == "bearer ") {
+    let tok = strTrim(strSlice(auth, 7, strLen(auth)));
+    if (strLen(tok) > 0) Some(tok) else None
+  } else if (strStartsWith(auth, "Bearer ")) {
+    let tok = strTrim(strSlice(auth, 7, strLen(auth)));
+    if (strLen(tok) > 0) Some(tok) else None
+  } else None
 }
 
 def pushHeaderPairs(b: Bytes, hs: List (String, String), first: Bool): Void =
-    match hs {
-        Nil -> (),
-        Cons((k, v), rest) -> {
-            if (!first) bytesPushByte(b, 44) else ();
-            bytesPushByte(b, 91);
-            pushJsonStr(b, k);
-            bytesPushByte(b, 44);
-            pushJsonStr(b, v);
-            bytesPushByte(b, 93);
-            pushHeaderPairs(b, rest, false)
-        },
-    }
+  match hs {
+    Nil -> (),
+    Cons((k, v), rest) -> {
+      if (!first) bytesPushByte(b, 44) else ();
+      bytesPushByte(b, 91);
+      pushJsonStr(b, k);
+      bytesPushByte(b, 44);
+      pushJsonStr(b, v);
+      bytesPushByte(b, 93);
+      pushHeaderPairs(b, rest, false)
+    },
+  }
 
 /// Encode a `Response` as lossless JSON with ordered `[["k","v"], ...]` header pairs
 /// (preserving duplicate headers such as multiple `Set-Cookie` values).
 pub def encodeAsyncWireResponse(res: Response): String = {
-    let b = bytesNew();
-    bytesPushStr(b, "{\"status\":");
-    bytesPushStr(b, intToStr(res.resStatus));
-    bytesPushStr(b, ",\"headers\":[");
-    pushHeaderPairs(b, listRev(res.resHeaders), true);
-    bytesPushStr(b, "],\"body\":");
-    pushJsonStr(b, res.resBody);
-    bytesPushByte(b, 125);
-    bytesToString(b)
+  let b = bytesNew();
+  bytesPushStr(b, "{\"status\":");
+  bytesPushStr(b, intToStr(res.resStatus));
+  bytesPushStr(b, ",\"headers\":[");
+  pushHeaderPairs(b, listRev(res.resHeaders), true);
+  bytesPushStr(b, "],\"body\":");
+  pushJsonStr(b, res.resBody);
+  bytesPushByte(b, 125);
+  bytesToString(b)
 }
 
 def pushHeaderEntries(b: Bytes, hs: List (String, String), first: Bool): Void =
-    match hs {
-        Nil -> (),
-        Cons((k, v), rest) -> {
-            if (!first) bytesPushByte(b, 44) else ();
-            pushJsonStr(b, k);
-            bytesPushByte(b, 58);
-            pushJsonStr(b, v);
-            pushHeaderEntries(b, rest, false)
-        },
-    }
+  match hs {
+    Nil -> (),
+    Cons((k, v), rest) -> {
+      if (!first) bytesPushByte(b, 44) else ();
+      pushJsonStr(b, k);
+      bytesPushByte(b, 58);
+      pushJsonStr(b, v);
+      pushHeaderEntries(b, rest, false)
+    },
+  }
 
 /// Encode a `Response` as JSON wire format `{"status":...,"headers":{...},"body":...}` for `js/worker.mjs`.
 pub def encodeWireResponse(res: Response): String = {
-    let b = bytesNew();
-    bytesPushStr(b, "{\"status\":");
-    bytesPushStr(b, intToStr(res.resStatus));
-    bytesPushStr(b, ",\"headers\":{");
-    pushHeaderEntries(b, listRev(res.resHeaders), true);
-    bytesPushStr(b, "},\"body\":");
-    pushJsonStr(b, res.resBody);
-    bytesPushByte(b, 125);
-    bytesToString(b)
+  let b = bytesNew();
+  bytesPushStr(b, "{\"status\":");
+  bytesPushStr(b, intToStr(res.resStatus));
+  bytesPushStr(b, ",\"headers\":{");
+  pushHeaderEntries(b, listRev(res.resHeaders), true);
+  bytesPushStr(b, "},\"body\":");
+  pushJsonStr(b, res.resBody);
+  bytesPushByte(b, 125);
+  bytesToString(b)
 }
 
 /// Dispatch an incoming request from `js/worker.mjs` to `handler` and return the wire-encoded response.
 pub def dispatchFetch(
-    method: String,
-    path: String,
-    query: String,
-    headersJson: String,
-    body: String,
-    handler: Request -> Response
+  method: String,
+  path: String,
+  query: String,
+  headersJson: String,
+  body: String,
+  handler: Request -> Response
 ): String = {
-    let req = Request {
-        reqMethod: parseMethod(method),
-        reqRawMethod: method,
-        reqPath: path,
-        reqQuery: query,
-        reqHeadersJson: headersJson,
-        reqBody: body,
-    };
-    encodeWireResponse(handler(req))
+  let req = Request {
+    reqMethod: parseMethod(method),
+    reqRawMethod: method,
+    reqPath: path,
+    reqQuery: query,
+    reqHeadersJson: headersJson,
+    reqBody: body,
+  };
+  encodeWireResponse(handler(req))
 }

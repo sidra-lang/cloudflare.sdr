@@ -1,24 +1,24 @@
 use std.str.{intToStr}
 use cloudflare.worker.{
-    Request, Response, Get, Post,
-    ok, json, jsonStr, notFound, withHeader, reqHeader, dispatchFetch
+  Request, Response, Get, Post,
+  ok, json, jsonStr, notFound, withHeader, reqHeader, dispatchFetch
 }
 
 def fib(n: Int): Int =
-    if (n <= 1) n else fib(n - 1) + fib(n - 2)
+  if (n <= 1) n else fib(n - 1) + fib(n - 2)
 
 def handle(req: Request): Response = match (req.reqMethod, req.reqPath) {
-    (Get, "/") ->
-        withHeader(ok("Hello from Sidra WasmGC on Cloudflare Workers! fib(10)=" + intToStr(fib(10))), "x-powered-by", "sidra-wasmgc"),
-    (Get, "/json") -> {
-        let ua = reqHeader(req, "user-agent");
-        json(200, "{\"ok\":true,\"fib10\":" + intToStr(fib(10)) + ",\"ua\":" + jsonStr(ua) + "}")
-    },
-    (Post, "/echo") ->
-        ok("echo: " + req.reqBody),
-    _ ->
-        notFound("404: " + req.reqRawMethod + " " + req.reqPath),
+  (Get, "/") ->
+    withHeader(ok("Hello from Sidra WasmGC on Cloudflare Workers! fib(10)=" + intToStr(fib(10))), "x-powered-by", "sidra-wasmgc"),
+  (Get, "/json") -> {
+    let ua = reqHeader(req, "user-agent");
+    json(200, "{\"ok\":true,\"fib10\":" + intToStr(fib(10)) + ",\"ua\":" + jsonStr(ua) + "}")
+  },
+  (Post, "/echo") ->
+    ok("echo: " + req.reqBody),
+  _ ->
+    notFound("404: " + req.reqRawMethod + " " + req.reqPath),
 }
 
 pub def cf_fetch(method: String, path: String, query: String, headersJson: String, body: String): String =
-    dispatchFetch(method, path, query, headersJson, body, handle)
+  dispatchFetch(method, path, query, headersJson, body, handle)
