@@ -8,7 +8,8 @@
 ///
 /// Paired with `createAsyncFetchHandler` in `js/worker.mjs`.
 
-use std.list.{listRev, listMap}
+use std.list.listRev
+use std.control.map
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.str.{intToStr}
@@ -177,10 +178,10 @@ def sqlValueToJson(v: SqlValue): Value = match v {
 }
 
 def sqlParamsToJson(params: List SqlValue): Value =
-    VArr(listMap(params, sqlValueToJson))
+    VArr(map(params, sqlValueToJson))
 
 def headersToJson(hs: List (String, String)): Value =
-    VArr(listMap(hs, (p: (String, String)) -> {
+    VArr(map(hs, (p: (String, String)) -> {
         let (k, v) = p;
         VArr([VStr(k), VStr(v)])
     }))
@@ -306,7 +307,7 @@ pub def d1Run(binding: String, sql: String, params: List SqlValue): Result D1Run
 
 /// Execute multiple parameterized D1 statements atomically via `db.batch(...)`.
 pub def d1Batch(binding: String, stmts: List (String, List SqlValue)): Result (List D1RunResult) String / HostIo = {
-    let stmtVals = listMap(stmts, (st: (String, List SqlValue)) -> {
+    let stmtVals = map(stmts, (st: (String, List SqlValue)) -> {
         let (sql, params) = st;
         VObj([("sql", VStr(sql)), ("params", sqlParamsToJson(params))])
     });
@@ -315,7 +316,7 @@ pub def d1Batch(binding: String, stmts: List (String, List SqlValue)): Result (L
         ("binding", VStr(binding)),
         ("stmts", VArr(stmtVals)),
     ]) {
-        Ok(VArr(items)) -> Ok(listMap(items, parseD1RunMeta)),
+        Ok(VArr(items)) -> Ok(map(items, parseD1RunMeta)),
         Ok(_) -> Err("unexpected d1_batch result"),
         Err(e) -> Err(e),
     }
