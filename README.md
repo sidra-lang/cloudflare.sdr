@@ -19,7 +19,7 @@ name = "my_worker"
 version = "0.1.0"
 
 [deps]
-cloudflare = { git = "https://github.com/sidra-lang/cloudflare.sdr", version = "0.1.0" }
+cloudflare = { git = "https://github.com/sidra-lang/cloudflare.sdr", version = "0.2.1" }
 
 [target.wasm-gc]
 exports = ["cf_fetch"]
