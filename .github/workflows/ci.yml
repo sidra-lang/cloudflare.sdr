@@ -62,6 +62,7 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
+          sidra fmt --check
           sidra check
           sidra doc cloudflare >/dev/null
           sidra doc cloudflare.worker >/dev/null
