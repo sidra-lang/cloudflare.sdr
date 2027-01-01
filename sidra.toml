@@ -1,7 +1,7 @@
 name = "cloudflare"
-version = "0.2.1"
+version = "0.2.2"
 src_dir = "src"
 tests = ["tests/spec.sdr", "tests/host_spec.sdr"]
 
 [deps]
-json = { git = "github.com/sidra-lang/json.sdr", rev = "e506f4a373f87f75ec716cbd345447e6fc93e916" }
+json = { git = "github.com/sidra-lang/json.sdr", version = "0.3.1" }
