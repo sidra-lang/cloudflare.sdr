@@ -112,10 +112,11 @@ def asciiLowerByte(c: Int): Int =
 def strAsciiLower(s: String): String = {
   let b = bytesNew();
   let n = strLen(s);
-  let i = cell 0;
-  while (@i < n) {
-    bytesPushByte(b, asciiLowerByte(strByteAt(s, @i)));
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      bytesPushByte(b, asciiLowerByte(strByteAt(s, i)));
+      continue(i + 1)
+    } else ()
   };
   bytesToString(b)
 }
@@ -139,17 +140,18 @@ def hexUpper(n: Int): Int =
 pub def urlEncode(s: String): String = {
   let b = bytesNew();
   let n = strLen(s);
-  let i = cell 0;
-  while (@i < n) {
-    let c = strByteAt(s, @i);
-    if (isUnreservedUrlByte(c)) {
-      bytesPushByte(b, c)
-    } else {
-      bytesPushByte(b, 37);
-      bytesPushByte(b, hexUpper((c >>> 4) & 15));
-      bytesPushByte(b, hexUpper(c & 15))
-    };
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      let c = strByteAt(s, i);
+      if (isUnreservedUrlByte(c)) {
+        bytesPushByte(b, c)
+      } else {
+        bytesPushByte(b, 37);
+        bytesPushByte(b, hexUpper((c >>> 4) & 15));
+        bytesPushByte(b, hexUpper(c & 15))
+      };
+      continue(i + 1)
+    } else ()
   };
   bytesToString(b)
 }
@@ -158,26 +160,27 @@ pub def urlEncode(s: String): String = {
 pub def urlDecode(s: String): String = {
   let b = bytesNew();
   let n = strLen(s);
-  let i = cell 0;
-  while (@i < n) {
-    let c = strByteAt(s, @i);
-    if (c == 43) {
-      bytesPushByte(b, 32);
-      i <- @i + 1
-    } else if (c == 37 && @i + 2 < n) {
-      let hi = hexVal(strByteAt(s, @i + 1));
-      let lo = hexVal(strByteAt(s, @i + 2));
-      if (hi >= 0 && lo >= 0) {
-        bytesPushByte(b, (hi << 4) | lo);
-        i <- @i + 3
+  for (i = 0) {
+    if (i < n) {
+      let c = strByteAt(s, i);
+      if (c == 43) {
+        bytesPushByte(b, 32);
+        continue(i + 1)
+      } else if (c == 37 && i + 2 < n) {
+        let hi = hexVal(strByteAt(s, i + 1));
+        let lo = hexVal(strByteAt(s, i + 2));
+        if (hi >= 0 && lo >= 0) {
+          bytesPushByte(b, (hi << 4) | lo);
+          continue(i + 3)
+        } else {
+          bytesPushByte(b, c);
+          continue(i + 1)
+        }
       } else {
         bytesPushByte(b, c);
-        i <- @i + 1
+        continue(i + 1)
       }
-    } else {
-      bytesPushByte(b, c);
-      i <- @i + 1
-    }
+    } else ()
   };
   bytesToString(b)
 }
@@ -187,28 +190,25 @@ pub def reqQueryParam(req: Request, name: String): Option String = {
   let raw = req.reqQuery;
   let n = strLen(raw);
   let start = if (n > 0 && strByteAt(raw, 0) == 63) 1 else 0;
-  let i = cell start;
-  let found: Cell (Option String) = cell None;
-  let stop = cell false;
-  while (!@stop && @i < n) {
-    let amp = cell @i;
-    while (@amp < n && strByteAt(raw, @amp) != 38) {
-      amp <- @amp + 1
-    };
-    let eq = cell @i;
-    while (@eq < @amp && strByteAt(raw, @eq) != 61) {
-      eq <- @eq + 1
-    };
-    let k = urlDecode(strSlice(raw, @i, @eq));
-    if (k == name) {
-      let v = if (@eq < @amp) urlDecode(strSlice(raw, @eq + 1, @amp)) else "";
-      found <- Some(v);
-      stop <- true
-    } else {
-      i <- @amp + 1
-    }
-  };
-  @found
+  for (i = start) {
+    if (i < n) {
+      let amp =
+        for (a = i) {
+          if (a < n && strByteAt(raw, a) != 38) continue(a + 1) else a
+        };
+      let eq =
+        for (e = i) {
+          if (e < amp && strByteAt(raw, e) != 61) continue(e + 1) else e
+        };
+      let k = urlDecode(strSlice(raw, i, eq));
+      if (k == name) {
+        let v = if (eq < amp) urlDecode(strSlice(raw, eq + 1, amp)) else "";
+        Some(v)
+      } else {
+        continue(amp + 1)
+      }
+    } else None
+  }
 }
 
 def hexLower(n: Int): Int =
@@ -218,22 +218,23 @@ def hexLower(n: Int): Int =
 pub def pushJsonStr(b: Bytes, s: String): Void = {
   bytesPushByte(b, 34);
   let n = strLen(s);
-  let i = cell 0;
-  while (@i < n) {
-    let c = strByteAt(s, @i);
-    if (c == 34) bytesPushStr(b, "\\\"")
-    else if (c == 92) bytesPushStr(b, "\\\\")
-    else if (c == 10) bytesPushStr(b, "\\n")
-    else if (c == 13) bytesPushStr(b, "\\r")
-    else if (c == 9) bytesPushStr(b, "\\t")
-    else if (c < 32) {
-      bytesPushStr(b, "\\u00");
-      bytesPushByte(b, hexLower((c >>> 4) & 15));
-      bytesPushByte(b, hexLower(c & 15))
-    } else {
-      bytesPushByte(b, c)
-    };
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      let c = strByteAt(s, i);
+      if (c == 34) bytesPushStr(b, "\\\"")
+      else if (c == 92) bytesPushStr(b, "\\\\")
+      else if (c == 10) bytesPushStr(b, "\\n")
+      else if (c == 13) bytesPushStr(b, "\\r")
+      else if (c == 9) bytesPushStr(b, "\\t")
+      else if (c < 32) {
+        bytesPushStr(b, "\\u00");
+        bytesPushByte(b, hexLower((c >>> 4) & 15));
+        bytesPushByte(b, hexLower(c & 15))
+      } else {
+        bytesPushByte(b, c)
+      };
+      continue(i + 1)
+    } else ()
   };
   bytesPushByte(b, 34)
 }
@@ -250,45 +251,28 @@ pub def jsonStr(s: String): String = {
 pub def reqHeader(req: Request, name: String): String = {
   let target = strAsciiLower(name);
   match jsonParse(req.reqHeadersJson) {
-    Ok(VObj(fs)) -> {
-      let cur = cell fs;
-      let found = cell "";
-      let done = cell false;
-      while (!@done) {
-        match @cur {
-          Nil -> done <- true,
-          Cons((k, v), rest) -> {
-            cur <- rest;
+    Ok(VObj(fs)) ->
+      for (cur = fs) {
+        match cur {
+          Nil -> "",
+          Cons((k, v), rest) ->
             if (strAsciiLower(k) == target) {
               match v {
-                VStr(s) -> { found <- s; done <- true },
-                _ -> (),
+                VStr(s) -> s,
+                _ -> continue(rest),
               }
-            } else ()
-          },
+            } else continue(rest),
         }
-      };
-      @found
-    },
-    Ok(VArr(items)) -> {
-      let cur = cell items;
-      let found = cell "";
-      let done = cell false;
-      while (!@done) {
-        match @cur {
-          Nil -> done <- true,
-          Cons(VArr(Cons(VStr(k), Cons(VStr(v), _))), rest) -> {
-            cur <- rest;
-            if (strAsciiLower(k) == target) {
-              found <- v;
-              done <- true
-            } else ()
-          },
-          Cons(_, rest) -> cur <- rest,
+      },
+    Ok(VArr(items)) ->
+      for (cur = items) {
+        match cur {
+          Nil -> "",
+          Cons(VArr(Cons(VStr(k), Cons(VStr(v), _))), rest) ->
+            if (strAsciiLower(k) == target) v else continue(rest),
+          Cons(_, rest) -> continue(rest),
         }
-      };
-      @found
-    },
+      },
     _ -> "",
   }
 }
@@ -297,30 +281,25 @@ pub def reqHeader(req: Request, name: String): String = {
 pub def reqCookie(req: Request, name: String): Option String = {
   let hdr = reqHeader(req, "cookie");
   let n = strLen(hdr);
-  let i = cell 0;
-  let found: Cell (Option String) = cell None;
-  let stop = cell false;
-  while (!@stop && @i < n) {
-    let semi = cell @i;
-    while (@semi < n && strByteAt(hdr, @semi) != 59) {
-      semi <- @semi + 1
-    };
-    let part = strTrim(strSlice(hdr, @i, @semi));
-    let pn = strLen(part);
-    let eq = cell 0;
-    while (@eq < pn && strByteAt(part, @eq) != 61) {
-      eq <- @eq + 1
-    };
-    if (@eq < pn) {
-      let k = strTrim(strSlice(part, 0, @eq));
-      if (k == name) {
-        found <- Some(strTrim(strSlice(part, @eq + 1, pn)));
-        stop <- true
-      } else ()
-    } else ();
-    i <- @semi + 1
-  };
-  @found
+  for (i = 0) {
+    if (i < n) {
+      let semi =
+        for (sm = i) {
+          if (sm < n && strByteAt(hdr, sm) != 59) continue(sm + 1) else sm
+        };
+      let part = strTrim(strSlice(hdr, i, semi));
+      let pn = strLen(part);
+      let eq =
+        for (e = 0) {
+          if (e < pn && strByteAt(part, e) != 61) continue(e + 1) else e
+        };
+      if (eq < pn && strTrim(strSlice(part, 0, eq)) == name) {
+        Some(strTrim(strSlice(part, eq + 1, pn)))
+      } else {
+        continue(semi + 1)
+      }
+    } else None
+  }
 }
 
 /// Extract a Bearer token from `Authorization: Bearer <token>`.

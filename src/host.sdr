@@ -66,24 +66,17 @@ def encodeStepJson(step: AsyncStep): String = match step {
 }
 
 def takePendingStep(id: Int): Option (Resume String AsyncStep {}) = {
-  let cur = cell @gPendingSteps;
-  let kept = cell Nil;
-  let found: Cell (Option (Resume String AsyncStep {})) = cell None;
-  while (match @cur { Nil -> false, Cons(_, _) -> true }) {
-    match @cur {
-      Nil -> (),
-      Cons((sid, k), rest) -> {
-        cur <- rest;
-        if (sid == id) {
-          found <- Some(k)
-        } else {
-          kept <- Cons((sid, k), @kept)
-        }
-      },
-    }
-  };
-  gPendingSteps <- listRev(@kept);
-  @found
+  let (kept, found) =
+    for (cur = @gPendingSteps, kept: List (Int, Resume String AsyncStep {}) = Nil, found: Option (Resume String AsyncStep {}) = None) {
+      match cur {
+        Nil -> (kept, found),
+        Cons((sid, k), rest) ->
+          if (sid == id) continue(rest, kept, Some(k))
+          else continue(rest, Cons((sid, k), kept), found),
+      }
+    };
+  gPendingSteps <- listRev(kept);
+  found
 }
 
 /// Start executing an async Cloudflare Worker handler for an incoming HTTP request.
@@ -131,24 +124,13 @@ pub def cancelAsyncFetch(stepId: Int): Void = match takePendingStep(stepId) {
 // ============================================================================
 
 def objField(v: Value, key: String): Option Value = match v {
-  VObj(fs) -> {
-    let cur = cell fs;
-    let found: Cell (Option Value) = cell None;
-    let stop = cell false;
-    while (!@stop) {
-      match @cur {
-        Nil -> stop <- true,
-        Cons((k, fv), rest) -> {
-          cur <- rest;
-          if (k == key) {
-            found <- Some(fv);
-            stop <- true
-          } else ()
-        },
+  VObj(fs) ->
+    for (cur = fs) {
+      match cur {
+        Nil -> None,
+        Cons((k, fv), rest) -> if (k == key) Some(fv) else continue(rest),
       }
-    };
-    @found
-  },
+    },
   _ -> None,
 }
 
@@ -217,13 +199,12 @@ pub def constantTimeStrEq(a: String, b: String): Bool = {
   if (la != lb) {
     false
   } else {
-    let diff = cell 0;
-    let i = cell 0;
-    while (@i < la) {
-      diff <- @diff | (strByteAt(a, @i) ^ strByteAt(b, @i));
-      i <- @i + 1
-    };
-    @diff == 0
+    let diff =
+      for (i = 0, acc = 0) {
+        if (i < la) continue(i + 1, acc | (strByteAt(a, i) ^ strByteAt(b, i)))
+        else acc
+      };
+    diff == 0
   }
 }
 

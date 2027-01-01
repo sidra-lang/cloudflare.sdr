@@ -161,30 +161,29 @@ def main(): Void = {
   cancelAsyncFetch(sidCancel);
   assertTrue("cancel_idempotent", strContains(resumeAsyncFetch(sidCancel, "{\"ok\":true,\"value\":null}"), "missing_step"));
 
-  let cur = cell s1;
-  let guard = cell 0;
-  while (strContains(@cur, "\"done\":false") && @guard < 20) {
-    guard <- @guard + 1;
-    let id = extractStepId(@cur);
-    let op = extractOpName(@cur);
-    let reply = if (op == "env_get") "{\"ok\":true,\"value\":\"prod\"}"
-      else if (op == "now_ms") "{\"ok\":true,\"value\":1700000000123}"
-      else if (op == "random_bytes") "{\"ok\":true,\"value\":\"rand123\"}"
-      else if (op == "d1_first") "{\"ok\":true,\"value\":{\"tier\":\"owner\"}}"
-      else if (op == "d1_all") "{\"ok\":true,\"value\":[{\"id\":\"u1\"}]}"
-      else if (op == "d1_run") "{\"ok\":true,\"value\":{\"changes\":1,\"lastRowId\":7}}"
-      else if (op == "fetch") "{\"ok\":true,\"value\":{\"status\":200,\"headers\":[],\"body\":\"tok\"}}"
-      else if (op == "crypto_hmac_sign") "{\"ok\":true,\"value\":\"hsig\"}"
-      else if (op == "crypto_hmac_verify") "{\"ok\":true,\"value\":true}"
-      else if (op == "crypto_ed25519_verify") "{\"ok\":true,\"value\":true}"
-      else if (op == "crypto_ed25519_sign") "{\"ok\":true,\"value\":\"esig\"}"
-      else if (op == "crypto_sha256") "{\"ok\":true,\"value\":\"shab64\"}"
-      else if (op == "b64url_encode_utf8") "{\"ok\":true,\"value\":\"aGk\"}"
-      else if (op == "d1_batch") "{\"ok\":true,\"value\":[{\"changes\":2,\"lastRowId\":0}]}"
-      else "{\"ok\":false,\"error\":\"unexpected\"}";
-    cur <- resumeAsyncFetch(id, reply)
-  };
-  let finalWire = @cur;
+  let finalWire =
+    for (cur = s1, guard = 0) {
+      if (strContains(cur, "\"done\":false") && guard < 20) {
+        let id = extractStepId(cur);
+        let op = extractOpName(cur);
+        let reply = if (op == "env_get") "{\"ok\":true,\"value\":\"prod\"}"
+          else if (op == "now_ms") "{\"ok\":true,\"value\":1700000000123}"
+          else if (op == "random_bytes") "{\"ok\":true,\"value\":\"rand123\"}"
+          else if (op == "d1_first") "{\"ok\":true,\"value\":{\"tier\":\"owner\"}}"
+          else if (op == "d1_all") "{\"ok\":true,\"value\":[{\"id\":\"u1\"}]}"
+          else if (op == "d1_run") "{\"ok\":true,\"value\":{\"changes\":1,\"lastRowId\":7}}"
+          else if (op == "fetch") "{\"ok\":true,\"value\":{\"status\":200,\"headers\":[],\"body\":\"tok\"}}"
+          else if (op == "crypto_hmac_sign") "{\"ok\":true,\"value\":\"hsig\"}"
+          else if (op == "crypto_hmac_verify") "{\"ok\":true,\"value\":true}"
+          else if (op == "crypto_ed25519_verify") "{\"ok\":true,\"value\":true}"
+          else if (op == "crypto_ed25519_sign") "{\"ok\":true,\"value\":\"esig\"}"
+          else if (op == "crypto_sha256") "{\"ok\":true,\"value\":\"shab64\"}"
+          else if (op == "b64url_encode_utf8") "{\"ok\":true,\"value\":\"aGk\"}"
+          else if (op == "d1_batch") "{\"ok\":true,\"value\":[{\"changes\":2,\"lastRowId\":0}]}"
+          else "{\"ok\":false,\"error\":\"unexpected\"}";
+        continue(resumeAsyncFetch(id, reply), guard + 1)
+      } else cur
+    };
   assertTrue("async_done", strContains(finalWire, "\"done\":true"));
   assertTrue("async_mode", strContains(finalWire, "\\\"mode\\\":\\\"prod\\\""));
   assertTrue("async_ts", strContains(finalWire, "\\\"ts\\\":1700000000"));
